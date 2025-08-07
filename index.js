@@ -1,53 +1,44 @@
 import express from "express";
 import bodyParser from "body-parser";
-import pg from "pg";
 import dotenv from "dotenv";
+import { createClient } from "@supabase/supabase-js";
 
 dotenv.config(); // Load environment variables
 
 const app = express();
 const port = 3000;
 
-// PostgreSQL Connection Setup
-const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.SUPABASE_URL.includes("localhost")
-  SUPABASE_ANON_KEY.includes("localhost")
-    ? false
-    : { rejectUnauthorized: false }, // Enable SSL for Render
-});
-
-pool.connect()
-  .then(() => console.log("Connected to PostgreSQL"))
-  .catch((err) => console.error("Database connection error:", err));
+// Supabase client setup
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_ANON_KEY
+);
 
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.static("public"));
+app.set("view engine", "ejs");
 
 let currentUserId = 1;
-
-let users = [
-  { id: 1, name: "Angela", color: "teal" },
-  { id: 2, name: "Jack", color: "powderblue" },
-];
+let users = [];
 
 async function checkVisited() {
-    const result = await pool.query(
-      "SELECT country_code FROM visited_countries JOIN users_table ON users_table.id = user_id WHERE user_id = $1; ",
-      [currentUserId]
-    );
+  const { data, error } = await supabase
+    .from("visited_countries")
+    .select("country_code")
+    .eq("user_id", currentUserId);
 
-    let countries = [];
-    result.rows.forEach((country) => {
-      countries.push(country.country_code);
-    });
-    return countries;
-  }
+  if (error) throw error;
+
+  return data.map((row) => row.country_code);
+}
 
 async function getCurrentUser() {
-    const result = await pool.query("SELECT * FROM users_table");
-    users = result.rows;
-    return users.find((user) => user.id == currentUserId);
+  const { data, error } = await supabase.from("users_table").select("*");
+
+  if (error) throw error;
+
+  users = data;
+  return users.find((user) => user.id == currentUserId);
 }
 
 app.get("/", async (req, res) => {
@@ -60,9 +51,9 @@ app.get("/", async (req, res) => {
     }
 
     res.render("index.ejs", {
-      countries: countries,
+      countries,
       total: countries.length,
-      users: users,
+      users,
       color: currentUser.color,
     });
   } catch (err) {
@@ -70,6 +61,7 @@ app.get("/", async (req, res) => {
     res.status(500).send("Internal Server Error");
   }
 });
+
 app.post("/add", async (req, res) => {
   const input = req.body["country"];
   const currentUser = await getCurrentUser();
@@ -78,32 +70,33 @@ app.post("/add", async (req, res) => {
     return res.status(404).send("User not found.");
   }
 
-  try {
-    const result = await pool.query(
-      "SELECT country_code FROM various_countries WHERE LOWER(country_name) LIKE '%' || $1 || '%';",
-      [input.toLowerCase()]
-    );
+  const { data: result, error } = await supabase
+    .from("various_countries")
+    .select("country_code")
+    .ilike("country_name", `%${input}%`);
 
-    const data = result.rows[0];
-    if (!data) {
-      return res.status(404).send("Country not found.");
-    }
-
-    const countryCode = data.country_code;
-    try {
-      await pool.query(
-        "INSERT INTO visited_countries (country_code, user_id) VALUES ($1, $2)",
-        [countryCode, currentUserId]
-      );
-      res.redirect("/");
-    } catch (err) {
-      console.log(err);
-      res.status(500).send("Error saving country.");
-    }
-  } catch (err) {
-    console.log(err);
-    res.status(500).send("Error querying country.");
+  if (error) {
+    console.error(error);
+    return res.status(500).send("Error querying country.");
   }
+
+  const data = result[0];
+  if (!data) {
+    return res.status(404).send("Country not found.");
+  }
+
+  const countryCode = data.country_code;
+
+  const { error: insertError } = await supabase.from("visited_countries").insert([
+    { country_code: countryCode, user_id: currentUserId },
+  ]);
+
+  if (insertError) {
+    console.error(insertError);
+    return res.status(500).send("Error saving country.");
+  }
+
+  res.redirect("/");
 });
 
 app.post("/user", async (req, res) => {
@@ -116,23 +109,23 @@ app.post("/user", async (req, res) => {
 });
 
 app.post("/new", async (req, res) => {
-  const name = req.body.name;
-  const color = req.body.color;
+  const { name, color } = req.body;
 
-  try {
-    const result = await pool.query(
-      "INSERT INTO users_table (name, color) VALUES($1, $2) RETURNING *;",
-      [name, color]
-    );
-    const id = result.rows[0].id;
-    currentUserId = id;
-  } catch (err) {
-    console.error("Error creating new user:", err);
+  const { data, error } = await supabase
+    .from("users_table")
+    .insert([{ name, color }])
+    .select("id")
+    .single();
+
+  if (error) {
+    console.error("Error creating new user:", error);
+  } else {
+    currentUserId = data.id;
   }
 
   res.redirect("/");
 });
 
 app.listen(port, () => {
-  console.log(`Server running on http://localhost:${port}`);
+  console.log(`🚀 Server running on http://localhost:${port}`);
 });
