@@ -11,7 +11,8 @@ const port = 3000;
 // PostgreSQL Connection Setup
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL.includes("localhost")
+  ssl: process.env.SUPABASE_URL.includes("localhost")
+  SUPABASE_ANON_KEY.includes("localhost")
     ? false
     : { rejectUnauthorized: false }, // Enable SSL for Render
 });
@@ -44,7 +45,7 @@ async function checkVisited() {
   }
 
 async function getCurrentUser() {
-    const result = await pool.query("SELECT * FROM users");
+    const result = await pool.query("SELECT * FROM users_table");
     users = result.rows;
     return users.find((user) => user.id == currentUserId);
 }
@@ -120,7 +121,7 @@ app.post("/new", async (req, res) => {
 
   try {
     const result = await pool.query(
-      "INSERT INTO users (name, color) VALUES($1, $2) RETURNING *;",
+      "INSERT INTO users_table (name, color) VALUES($1, $2) RETURNING *;",
       [name, color]
     );
     const id = result.rows[0].id;
